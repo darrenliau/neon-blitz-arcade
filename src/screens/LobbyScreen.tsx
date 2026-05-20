@@ -1,0 +1,71 @@
+import React, { useState, useEffect } from 'react';
+import { View, StyleSheet, TouchableOpacity, Text, FlatList } from 'react-native';
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import NeonText from '../components/NeonText';
+import { getSocket, startGame } from '../network/client';
+import { GameState, PlayerState } from '../network/types';
+import { RootStackParamList } from '../navigation/AppNavigator';
+
+type NavProp = NativeStackNavigationProp<RootStackParamList, 'Lobby'>;
+type RoutePropType = RouteProp<RootStackParamList, 'Lobby'>;
+
+export default function LobbyScreen() {
+  const navigation = useNavigation<NavProp>();
+  const route = useRoute<RoutePropType>();
+  const { isHost, nickname, color } = route.params;
+  const [players, setPlayers] = useState<PlayerState[]>([]);
+
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+
+    socket.on('game_state', (state: GameState) => {
+      setPlayers(Object.values(state.players));
+    });
+
+    socket.on('game_started', (_data: { gameState: GameState }) => {
+      navigation.navigate('Game', { nickname, color });
+    });
+
+    return () => {
+      socket.off('game_state');
+      socket.off('game_started');
+    };
+  }, [navigation, nickname, color]);
+
+  return (
+    <View style={styles.container}>
+      <NeonText size={28} color="#00FFFF" style={styles.title}>LOBBY</NeonText>
+      <NeonText size={12} color="#888" style={styles.sub}>WAITING FOR PLAYERS...</NeonText>
+      <FlatList
+        data={players}
+        keyExtractor={item => item.id}
+        renderItem={({ item }) => (
+          <View style={styles.playerRow}>
+            <View style={[styles.colorDot, { backgroundColor: item.color }]} />
+            <Text style={[styles.playerName, { color: item.color }]}>{item.nickname}</Text>
+          </View>
+        )}
+        style={styles.list}
+      />
+      {isHost && players.length >= 1 && (
+        <TouchableOpacity style={styles.startButton} onPress={startGame}>
+          <Text style={styles.startText}>START GAME</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#0A0A0F', padding: 24, alignItems: 'center' },
+  title: { marginTop: 48, marginBottom: 8 },
+  sub: { marginBottom: 32 },
+  list: { width: '100%' },
+  playerRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#1A1A2E' },
+  colorDot: { width: 12, height: 12, borderRadius: 6, marginRight: 12 },
+  playerName: { fontFamily: 'monospace', fontSize: 16, letterSpacing: 2 },
+  startButton: { marginTop: 32, borderWidth: 2, borderColor: '#00FF41', padding: 16, borderRadius: 4, width: '100%', alignItems: 'center' },
+  startText: { color: '#00FF41', fontFamily: 'monospace', fontWeight: 'bold', fontSize: 16, letterSpacing: 3 },
+});
