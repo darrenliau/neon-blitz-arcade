@@ -126,6 +126,14 @@
   .spinner { width: 40px; height: 40px; border: 3px solid var(--border); border-top-color: var(--cyan); border-radius: 50%; animation: spin 0.8s linear infinite; margin: 0 auto 16px; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .screen { transition: opacity 0.2s; }
+  /* host-only elements hidden for non-hosts */
+  .host-only { display: none !important; }
+  body.is-host .host-only { display: block !important; }
+  /* loading overlay */
+  #loadingOverlay { position:fixed;top:0;left:0;right:0;bottom:0;z-index:9999;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,0.6);backdrop-filter:blur(3px); }
+  #loadingOverlay.active { display:flex; }
+  .spinner { width:48px;height:48px;border:4px solid rgba(255,255,255,0.15);border-top-color:#00FFFF;border-radius:50%;animation:spin 0.7s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
 
   /* ── GAME SELECT SCREEN ───────────────────────────────────── */
   #gameSelectScreen .screen-inner { width: min(92vw, 720px); }
@@ -143,6 +151,7 @@
   .game-card.pic-card .game-card-title { color: var(--magenta); }
   .game-card-desc { font-size: 0.72rem; color: var(--dim); letter-spacing: 0.05em; margin-bottom: 16px; }
   .card-btn-row { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+  .card-btn-row .btn-secondary { display: none; }
   .card-btn-row .btn { margin-top: 0; width: 100%; padding: 11px; font-size: 0.85rem; }
   .join-code-panel { margin-top: 20px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; width: min(90vw, 380px); display: none; }
   .join-code-panel.open { display: block; }
@@ -403,6 +412,7 @@
 <body>
 
 <!-- SETUP SCREEN -->
+<div id="loadingOverlay"><div class="spinner"></div></div>
 <div id="setupScreen" class="screen active">
   <div class="title">ARCADE 101</div>
   <div class="subtitle">MULTIPLAYER GAMING LOUNGE</div>
@@ -426,12 +436,32 @@
   </div>
 </div>
 
+<!-- MODE SELECT SCREEN -->
+<div id="modeSelectScreen" class="screen">
+  <div class="title">ARCADE 101</div>
+  <div class="subtitle">MULTIPLAYER GAMING LOUNGE</div>
+  <div class="card" style="width:min(90vw,360px);text-align:center;">
+    <button class="btn btn-primary" id="hostModeBtn" style="font-size:1.1rem;padding:18px;margin-bottom:12px;">🎮 HOST A GAME</button>
+    <button class="btn btn-secondary" id="joinModeBtn" style="font-size:1.1rem;padding:18px;">🔗 JOIN A GAME</button>
+    <div id="modeJoinPanel" style="display:none;margin-top:20px;">
+      <div class="label" style="margin-top:0;text-align:center;">ENTER ROOM CODE</div>
+      <input type="text" id="modeJoinCodeInput" placeholder="XXXXX" maxlength="5" autocomplete="off" autocorrect="off" spellcheck="false" style="font-size:1.5rem;text-align:center;letter-spacing:0.4em;text-transform:uppercase;">
+      <div style="display:flex;gap:10px;margin-top:10px;">
+        <button class="btn btn-primary" id="modeConnectBtn" style="flex:1;">CONNECT</button>
+        <button class="btn btn-secondary" id="modeCancelJoinBtn" style="flex:1;">CANCEL</button>
+      </div>
+      <div class="error-msg" id="modeJoinError">Room not found.</div>
+    </div>
+    <button class="back-btn" id="backToSetupFromModeBtn" style="margin-top:16px;">← BACK</button>
+  </div>
+</div>
+
 <!-- GAME SELECT SCREEN -->
 <div id="gameSelectScreen" class="screen">
   <div class="screen-inner" style="display:flex;flex-direction:column;align-items:center;padding:20px 10px;">
     <button class="back-btn" id="backToSetupBtn">← BACK</button>
     <div class="title" style="font-size:clamp(1.6rem,5vw,2.4rem);margin-bottom:4px;">CHOOSE YOUR GAME</div>
-    <div class="subtitle" style="margin-bottom:24px;">SELECT MODE TO HOST OR JOIN</div>
+    <div class="subtitle" style="margin-bottom:24px;">SELECT A GAME TO HOST</div>
     <div class="game-cards">
       <div class="game-card">
         <div class="game-card-icon">⚡</div>
@@ -717,7 +747,7 @@
   <div class="card">
     <ul class="standings" id="leaderboardList"></ul>
     <button class="btn btn-primary" id="playAgainBtn">⚡ PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="lbChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="lbChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -813,7 +843,7 @@
   <div class="card">
     <ul class="standings" id="picFinalScores"></ul>
     <button class="btn btn-primary" id="picPlayAgainBtn">🎨 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="picChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="picChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -853,7 +883,7 @@
   <div class="card">
     <ul class="standings" id="wbFinalScores"></ul>
     <button class="btn btn-primary" id="wbPlayAgainBtn">💣 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="wbChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="wbChangeGameBtn" class="btn btn-secondary host-only" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -886,7 +916,7 @@
   <div class="card">
     <ul class="standings" id="triviaFinalScores"></ul>
     <button class="btn btn-primary" id="triviaPlayAgainBtn">🧠 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="triviaChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="triviaChangeGameBtn" class="btn btn-secondary host-only" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -919,7 +949,7 @@
   <div class="card">
     <ul class="standings" id="snakeFinalScores"></ul>
     <button class="btn btn-primary" id="snakePlayAgainBtn">🐍 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="snakeChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="snakeChangeGameBtn" class="btn btn-secondary host-only" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -981,7 +1011,7 @@
     <div style="text-align:center;font-size:1.2rem;font-weight:700;margin-bottom:12px;" id="scatterWinnerText">—</div>
     <ul class="standings" id="scatterFinalScores"></ul>
     <button class="btn btn-primary" id="scatterPlayAgainBtn" style="background:linear-gradient(135deg,#6600CC,#AA44FF);">🔤 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="scatterChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="scatterChangeGameBtn" class="btn btn-secondary host-only" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -1050,7 +1080,7 @@
     <div style="text-align:center;font-size:1.2rem;font-weight:700;margin-bottom:12px;" id="qlWinnerText">—</div>
     <ul class="standings" id="qlFinalScores"></ul>
     <button class="btn btn-primary" id="qlPlayAgainBtn" style="background:linear-gradient(135deg,#CC4400,#FF8800);">😂 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="qlChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="qlChangeGameBtn" class="btn btn-secondary host-only" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -1100,7 +1130,7 @@
     <div style="text-align:center;font-size:1.2rem;font-weight:700;margin-bottom:12px;" id="cnWinnerText">—</div>
     <ul class="standings" id="cnFinalScores"></ul>
     <button class="btn btn-primary" id="cnPlayAgainBtn" style="background:linear-gradient(135deg,#004488,#0088FF);">🔑 PLAY AGAIN</button>
-    <button class="btn btn-secondary" id="cnChangeGameBtn" style="margin-top:8px;">← CHANGE GAME</button>
+    <button class="btn btn-secondary host-only" id="cnChangeGameBtn" class="btn btn-secondary host-only" style="margin-top:8px;">← CHANGE GAME</button>
   </div>
 </div>
 
@@ -1117,6 +1147,26 @@
   <button class="react-btn" data-emoji="🎉">🎉</button>
 </div>
 
+<!-- UPGRADE MODAL -->
+<div id="upgradeModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:10000;align-items:center;justify-content:center;padding:20px;">
+  <div style="background:#0d0d1e;border:1px solid #FFE600;border-radius:16px;padding:24px;max-width:340px;width:100%;text-align:center;">
+    <div style="font-size:2rem;margin-bottom:8px;">⭐</div>
+    <div style="font-size:1.3rem;font-weight:bold;color:#FFE600;letter-spacing:0.1em;margin-bottom:8px;">ARCADE 101 PRO</div>
+    <div style="font-size:0.8rem;color:#8888aa;margin-bottom:16px;line-height:1.5;">Unlock everything — more players, more rounds, themed content packs, and After Dark mode.</div>
+    <div style="text-align:left;margin-bottom:16px;">
+      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ Up to 20 players per room</div>
+      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ Unlimited rounds</div>
+      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ 🎮 Gaming Pack</div>
+      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ 🎬 Pop Culture Pack</div>
+      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ 🌏 NZ/AU Local Pack</div>
+      <div style="font-size:0.8rem;margin:6px 0;color:#FF6699;">✅ 🔞 After Dark Pack</div>
+    </div>
+    <input type="text" id="proCodeInput" placeholder="Enter unlock code..." maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:1rem;text-align:center;text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;background:#1a1a2e;color:#fff;border:1px solid #333;border-radius:8px;padding:10px;">
+    <div id="proCodeError" style="display:none;color:#FF4444;font-size:0.75rem;margin-bottom:8px;">Invalid code. Try again.</div>
+    <button id="proUnlockBtn" class="btn btn-primary" style="width:100%;margin-bottom:8px;">🔓 UNLOCK PRO</button>
+    <button id="proCloseBtn" style="background:none;border:none;color:#666;font-size:0.8rem;cursor:pointer;text-decoration:underline;">Maybe later</button>
+  </div>
+</div>
 <script>
 // ─── SOUND ENGINE ────────────────────────────────────────────────────────────
 let _audioCtx = null;
@@ -1350,11 +1400,12 @@ function updateReactionBarVisibility() {
   const toggle = document.getElementById('toggleReactBar');
   const bar = document.getElementById('reactionBar');
   if (!toggle || !bar) return;
-  const active = !['setupScreen','gameSelectScreen'].includes(currentScreen) && socket;
+  const active = !['setupScreen','modeSelectScreen','gameSelectScreen'].includes(currentScreen) && socket;
   toggle.style.display = active ? 'block' : 'none';
   if (!active) bar.style.display = 'none';
 }
 function showScreen(id) {
+  hideLoading();
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
   currentScreen = id;
@@ -1377,7 +1428,41 @@ document.getElementById('continueBtn').addEventListener('click', () => {
   myNickname = nick.toUpperCase();
   localStorage.setItem('arcade101_nickname', myNickname);
   localStorage.setItem('arcade101_color', myColor);
+  showScreen('modeSelectScreen');
+});
+
+// ─── MODE SELECT SCREEN ───────────────────────────────────────────────────────
+document.getElementById('hostModeBtn').addEventListener('click', () => {
+  SFX.click();
   showScreen('gameSelectScreen');
+});
+document.getElementById('joinModeBtn').addEventListener('click', () => {
+  SFX.click();
+  const panel = document.getElementById('modeJoinPanel');
+  panel.style.display = 'block';
+  document.getElementById('modeJoinCodeInput').value = '';
+  document.getElementById('modeJoinError').style.display = 'none';
+  document.getElementById('modeJoinCodeInput').focus();
+});
+document.getElementById('modeCancelJoinBtn').addEventListener('click', () => {
+  document.getElementById('modeJoinPanel').style.display = 'none';
+});
+document.getElementById('modeConnectBtn').addEventListener('click', () => {
+  const code = document.getElementById('modeJoinCodeInput').value.trim().toUpperCase();
+  if (code.length !== 5) {
+    const err = document.getElementById('modeJoinError');
+    err.textContent = 'Enter a 5-character code';
+    err.style.display = 'block';
+    return;
+  }
+  joinGame(code);
+});
+document.getElementById('modeJoinCodeInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('modeConnectBtn').click();
+});
+document.getElementById('backToSetupFromModeBtn').addEventListener('click', () => {
+  document.getElementById('modeJoinPanel').style.display = 'none';
+  showScreen('setupScreen');
 });
 document.getElementById('nicknameInput').addEventListener('keydown', e => {
   if (e.key === 'Enter') document.getElementById('continueBtn').click();
@@ -1419,7 +1504,8 @@ document.querySelectorAll('.sc-lang-btn').forEach(btn => {
 document.getElementById('createScatterRoomBtn').addEventListener('click', () => {
   document.getElementById('scatterSettingsPanel').classList.remove('open');
   currentGameType = 'scattergories';
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     const scPack = getSelectedPack('scatterPackGrid');
     socket.emit('create_room', { gameType: 'scattergories', nickname: myNickname, color: myColor, language: scSelectedLang, pack: scPack, isPro });
@@ -1438,7 +1524,8 @@ document.querySelectorAll('.ql-lang-btn').forEach(btn => {
 document.getElementById('createQuiplashRoomBtn').addEventListener('click', () => {
   document.getElementById('quiplashSettingsPanel').classList.remove('open');
   currentGameType = 'quiplash';
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     const qlPack = getSelectedPack('quiplashPackGrid');
     socket.emit('create_room', { gameType: 'quiplash', nickname: myNickname, color: myColor, language: qlSelectedLang, pack: qlPack, isPro });
@@ -1457,7 +1544,8 @@ document.querySelectorAll('.cn-lang-btn').forEach(btn => {
 document.getElementById('createCodenamesRoomBtn').addEventListener('click', () => {
   document.getElementById('codenamesSettingsPanel').classList.remove('open');
   currentGameType = 'codenames';
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     socket.emit('create_room', { gameType: 'codenames', nickname: myNickname, color: myColor, language: cnSelectedLang });
   });
@@ -1563,7 +1651,8 @@ document.querySelectorAll('.wb-lang-btn').forEach(btn => {
 document.getElementById('createBombRoomBtn').addEventListener('click', () => {
   document.getElementById('bombSettingsPanel').classList.remove('open');
   currentGameType = 'word_bomb';
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     socket.emit('create_room', { gameType: 'word_bomb', nickname: myNickname, color: myColor, language: wbSelectedLang });
   });
@@ -1587,7 +1676,8 @@ document.querySelectorAll('.tv-cat-btn').forEach(btn => {
 document.getElementById('createTriviaRoomBtn').addEventListener('click', () => {
   document.getElementById('triviaSettingsPanel').classList.remove('open');
   currentGameType = 'trivia';
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     const tvPack = getSelectedPack('triviaPackGrid');
     socket.emit('create_room', { gameType: 'trivia', nickname: myNickname, color: myColor, language: tvSelectedLang, category: tvSelectedCategory, pack: tvPack, isPro });
@@ -1605,7 +1695,8 @@ document.getElementById('createPicRoomBtn').addEventListener('click', () => {
   const picPack = getSelectedPack('picPackGrid');
   document.getElementById('picSettingsPanel').classList.remove('open');
   currentGameType = 'pictionary';
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     socket.emit('create_room', {
       gameType: 'pictionary',
@@ -1627,16 +1718,26 @@ function getCategoryLabel(cat, lang) {
 }
 
 // ─── SERVER CONNECTION ────────────────────────────────────────────────────────
+function setHostMode(val) {
+  isHost = val;
+  document.body.classList.toggle('is-host', val);
+}
+
+function showLoading() { document.getElementById('loadingOverlay').classList.add('active'); }
+function hideLoading() { document.getElementById('loadingOverlay').classList.remove('active'); }
+
 function hostGame(gameType) {
   currentGameType = gameType;
-  isHost = true;
+  setHostMode(true);
+  showLoading();
   connectToServer(() => {
     socket.emit('create_room', { gameType, nickname: myNickname, color: myColor });
   });
 }
 
 function joinGame(code) {
-  isHost = false;
+  setHostMode(false);
+  showLoading();
   connectToServer(() => {
     socket.emit('join_room', { code, nickname: myNickname, color: myColor });
   });
@@ -1648,7 +1749,7 @@ function connectToServer(onConnect) {
   const url = proto + '://' + window.location.host;
   if (socket) { socket.disconnect(); socket = null; }
 
-  socket = io(url, { transports: ['websocket', 'polling'], timeout: 5000, reconnectionAttempts: 2 });
+  socket = io(url, { transports: ['polling', 'websocket'], timeout: 10000, reconnectionAttempts: 5 });
 
   socket.on('connect', () => {
     myId = socket.id;
@@ -1656,6 +1757,7 @@ function connectToServer(onConnect) {
   });
 
   socket.on('connect_error', () => {
+    hideLoading();
     showJoinError('Cannot connect to server');
     document.getElementById('joinCodePanel').classList.remove('open');
     socket.disconnect(); socket = null;
@@ -1667,7 +1769,8 @@ function connectToServer(onConnect) {
     currentGameType = gameType;
     myRoomHostId = hostId;
     gameState = gs;
-    isHost = true;
+    setHostMode(true);
+    hideLoading();
     showLobby(gs, hostId, code, gameType);
   });
 
@@ -1677,7 +1780,8 @@ function connectToServer(onConnect) {
     myRoomHostId = hostId;
     gameState = gs;
     currentRoomCode = gs.code || '';
-    isHost = (myId === hostId);
+    setHostMode(myId === hostId);
+    hideLoading();
     document.getElementById('joinCodePanel').classList.remove('open');
     // If joining a pictionary game mid-draw, queue the draw history
     if (gameType === 'pictionary' && gs.status === 'drawing' && drawHistory && drawHistory.length > 0) {
@@ -1843,6 +1947,7 @@ function connectToServer(onConnect) {
 
   // ── Countdown ────────────────────────────────────────────────
   socket.on('game_countdown', ({ seconds }) => {
+    hideLoading();
     showCountdown(seconds || 3);
     [0, 1000, 2000].forEach(ms => setTimeout(() => SFX.countdownBeep(), ms));
     setTimeout(() => SFX.countdownGo(), 3000);
@@ -2297,14 +2402,14 @@ function connectToServer(onConnect) {
 
   socket.on('rematch_start', ({ gameState: gs }) => {
     gameState = gs;
-    isHost = (myId === gs.hostId);
+    setHostMode(myId === gs.hostId);
     myRoomHostId = gs.hostId;
     showLobby(gs, gs.hostId, null, currentGameType);
   });
 
   socket.on('host_transferred', ({ newHostId, newHostName }) => {
     myRoomHostId = newHostId;
-    isHost = (myId === newHostId);
+    setHostMode(myId === newHostId);
     const toast = document.createElement('div');
     toast.className = 'reaction-toast';
     toast.textContent = newHostId === myId ? '👑 You are now the host!' : `👑 ${newHostName} is now the host`;
@@ -2547,7 +2652,7 @@ function updateLobby(state) {
     word_bomb: '💣 START BOMB', trivia: '🧠 START TRIVIA', snake: '🐍 START SNAKE',
     scattergories: '🔤 START SCATTER', quiplash: '😂 START QUIPLASH', codenames: '🔑 START CODENAMES'
   };
-  startBtn.textContent = (START_LABELS[currentGameType] || '▶ START GAME') + ` (${readyCount}/${totalCount} ready)`;
+  startBtn.textContent = START_LABELS[currentGameType] || '▶ START GAME';
   const isTeamGame = ['scattergories','quiplash','codenames'].includes(currentGameType);
   startBtn.style.display = amHost ? 'block' : 'none';
   const readyBtn = document.getElementById('readyBtn');
@@ -2618,10 +2723,7 @@ function updateLobby(state) {
     const leftoverTeamCols = document.getElementById('teamColumnsDiv');
     if (leftoverTeamCols) leftoverTeamCols.remove();
     if (!amHost) {
-      readyBtn.style.display = 'block';
-      const iAmReady = ready.includes(myId);
-      readyBtn.textContent = iAmReady ? '✅ READY' : '⬜ READY';
-      readyBtn.classList.toggle('ready', iAmReady);
+      readyBtn.style.display = 'none';
     }
   }
   document.getElementById('waitingText').style.display = (amHost || isTeamGame) ? 'none' : 'block';
@@ -2629,10 +2731,10 @@ function updateLobby(state) {
 
 document.getElementById('startBtn').addEventListener('click', () => {
   SFX.click();
-  if (socket) socket.emit('start_game');
+  if (socket) { showLoading(); socket.emit('start_game'); }
 });
 document.getElementById('backToSetupBtn').addEventListener('click', () => {
-  showScreen('setupScreen');
+  showScreen('modeSelectScreen');
 });
 
 let lobbySelectedColor = null;
@@ -3524,25 +3626,5 @@ document.querySelectorAll('.react-btn').forEach(btn => {
 function updateReactBarVisibility() { updateReactionBarVisibility(); }
 </script>
 
-<!-- UPGRADE MODAL -->
-<div id="upgradeModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:10000;align-items:center;justify-content:center;padding:20px;">
-  <div style="background:#0d0d1e;border:1px solid #FFE600;border-radius:16px;padding:24px;max-width:340px;width:100%;text-align:center;">
-    <div style="font-size:2rem;margin-bottom:8px;">⭐</div>
-    <div style="font-size:1.3rem;font-weight:bold;color:#FFE600;letter-spacing:0.1em;margin-bottom:8px;">ARCADE 101 PRO</div>
-    <div style="font-size:0.8rem;color:#8888aa;margin-bottom:16px;line-height:1.5;">Unlock everything — more players, more rounds, themed content packs, and After Dark mode.</div>
-    <div style="text-align:left;margin-bottom:16px;">
-      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ Up to 20 players per room</div>
-      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ Unlimited rounds</div>
-      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ 🎮 Gaming Pack</div>
-      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ 🎬 Pop Culture Pack</div>
-      <div style="font-size:0.8rem;margin:6px 0;color:#00FFFF;">✅ 🌏 NZ/AU Local Pack</div>
-      <div style="font-size:0.8rem;margin:6px 0;color:#FF6699;">✅ 🔞 After Dark Pack</div>
-    </div>
-    <input type="text" id="proCodeInput" placeholder="Enter unlock code..." maxlength="20" autocomplete="off" autocorrect="off" spellcheck="false" style="width:100%;box-sizing:border-box;font-size:1rem;text-align:center;text-transform:uppercase;letter-spacing:0.1em;margin-bottom:8px;background:#1a1a2e;color:#fff;border:1px solid #333;border-radius:8px;padding:10px;">
-    <div id="proCodeError" style="display:none;color:#FF4444;font-size:0.75rem;margin-bottom:8px;">Invalid code. Try again.</div>
-    <button id="proUnlockBtn" class="btn btn-primary" style="width:100%;margin-bottom:8px;">🔓 UNLOCK PRO</button>
-    <button id="proCloseBtn" style="background:none;border:none;color:#666;font-size:0.8rem;cursor:pointer;text-decoration:underline;">Maybe later</button>
-  </div>
-</div>
 </body>
 </html>

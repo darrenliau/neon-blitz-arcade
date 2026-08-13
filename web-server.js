@@ -649,7 +649,7 @@ function getPackScatter(packId, lang) {
 // ── Express + Socket.IO ─────────────────────────────────────────
 const app=express();
 const httpServer=http.createServer(app);
-const io=new Server(httpServer,{cors:{origin:'*'}});
+const io=new Server(httpServer,{cors:{origin:'*'},allowEIO3:true,transports:['polling','websocket']});
 
 app.use((req,res,next)=>{res.header('Access-Control-Allow-Origin','*');next();});
 app.get('/info',(req,res)=>{
@@ -983,12 +983,12 @@ function startWordBombTurn(room){
   const syllables=BOMB_SYLLABLES[gs.language]||BOMB_SYLLABLES.en;
   gs.currentSyllable=syllables[Math.floor(Math.random()*syllables.length)];
   gs.timeLeft=Math.round(gs.wbCurrentTurnTime);
-  io.to(room.code).emit('wb_next_turn',{
+  io.to(room.code).emit('wb_turn_start',{
     currentPlayerId:gs.currentPlayerId,
     syllable:gs.currentSyllable,
-    timeLeft:gs.timeLeft,
-    round:gs.round,
-    wbMaxTime:gs.timeLeft
+    timeLimit:gs.timeLeft,
+    players:gs.players,
+    round:gs.round
   });
   if(room.wbTimer) clearInterval(room.wbTimer);
   room.wbTimer=setInterval(()=>{
@@ -998,12 +998,12 @@ function startWordBombTurn(room){
       clearInterval(room.wbTimer);room.wbTimer=null;
       const playerId=gs.currentPlayerId;
       gs.lives[playerId]=(gs.lives[playerId]||3)-1;
-      io.to(room.code).emit('wb_eliminated',{
+      io.to(room.code).emit('wb_player_eliminated',{
         playerId,nickname:gs.players[playerId]?.nickname||'',
         livesLeft:gs.lives[playerId],lives:gs.lives
       });
       if(gs.lives[playerId]<=0){
-        io.to(room.code).emit('wb_player_out',{playerId,nickname:gs.players[playerId]?.nickname||''});
+        io.to(room.code).emit('wb_player_eliminated',{playerId,nickname:gs.players[playerId]?.nickname||'',livesLeft:0,lives:gs.lives});
         const alivePlayers=gs.playerOrder.filter(id=>gs.players[id]&&(gs.lives[id]||0)>0);
         if(alivePlayers.length<=1){endWordBombGame(room);return;}
       }
@@ -1036,7 +1036,7 @@ function endWordBombGame(room){
     .filter(id=>gs.players[id])
     .sort((a,b)=>(gs.lives[b]||0)-(gs.lives[a]||0))
     .map(id=>({id,nickname:gs.players[id].nickname,color:gs.players[id].color,lives:gs.lives[id]||0}));
-  io.to(room.code).emit('wb_game_end',{finalStandings});
+  io.to(room.code).emit('wb_game_end',{finalScores:finalStandings});
 }
 
 // ── Trivia helpers ───────────────────────────────────────────────
@@ -1059,8 +1059,8 @@ function startTriviaQuestion(room){
   gs.timeLeft=15;
   io.to(room.code).emit('trivia_question',{
     question:question.q,options:question.opts,
-    questionIndex:gs.questionIndex,totalQuestions:gs.totalQuestions,
-    timeLeft:gs.timeLeft
+    questionNum:gs.questionIndex+1,totalQuestions:gs.totalQuestions,
+    timeLimit:gs.timeLeft
   });
   if(room.triviaTimer) clearInterval(room.triviaTimer);
   room.triviaTimer=setInterval(()=>{
@@ -1078,7 +1078,7 @@ function revealTriviaAnswer(room){
     if(ans===correct&&gs.players[pid]) gs.players[pid].score=(gs.players[pid].score||0)+100;
   }
   const playerScores=Object.values(gs.players).map(p=>({id:p.id,nickname:p.nickname,color:p.color,score:p.score||0}));
-  io.to(room.code).emit('trivia_reveal',{correctIndex:correct,answers:gs.answers,playerScores,questionIndex:gs.questionIndex});
+  io.to(room.code).emit('trivia_answer_reveal',{correctIndex:correct,scores:playerScores,answers:gs.answers});
   gs.questionIndex++;
   setTimeout(()=>{
     if(!rooms.has(room.code)||room.gameState.status!=='playing') return;
@@ -1332,14 +1332,12 @@ function actuallyStartGame(room){
     gs.lives={};
     for(const id of gs.playerOrder) gs.lives[id]=3;
     gs.wbCurrentTurnTime=10;gs.status='playing';
-    io.to(room.code).emit('wb_game_started',{
-      playerOrder:gs.playerOrder,currentPlayerId:gs.currentPlayerId,
-      timeLeft:gs.wbCurrentTurnTime,lives:gs.lives,players:gs.players
-    });
+    io.to(room.code).emit('wb_game_started',{gameState:{...gs,hostId:room.hostId}});
     startWordBombTurn(room);
   } else if(room.gameType==='trivia'){
     gs.status='playing';gs.questionIndex=0;gs.usedQuestionIndices=[];
     for(const p of Object.values(gs.players)) p.score=0;
+    io.to(room.code).emit('trivia_started',{gameState:{...gs,hostId:room.hostId}});
     startTriviaQuestion(room);
   } else if(room.gameType==='snake'){
     gs.status='playing';
@@ -1512,8 +1510,7 @@ io.on('connection',socket=>{
     const playerIds=Object.keys(gs.players);
     if(playerIds.length>1){
       const nonHost=playerIds.filter(id=>id!==room.hostId);
-      const allReady=nonHost.every(id=>room.readyPlayers.has(id));
-      if(!allReady){socket.emit('start_error',{message:'Not all players are ready'});return;}
+      // ready check removed — host can start anytime
     }
     gs.status='starting';
     io.to(room.code).emit('game_countdown');
@@ -1719,15 +1716,15 @@ io.on('connection',socket=>{
     if(!room||room.gameType!=='word_bomb') return;
     const gs=room.gameState;
     if(gs.status!=='playing'||socket.id!==gs.currentPlayerId) return;
-    if(!word||typeof word!=='string'){socket.emit('wb_word_rejected',{reason:'Invalid word'});return;}
+    if(!word||typeof word!=='string'){socket.emit('wb_word_result',{playerId:socket.id,word:'',valid:false});return;}
     const w=word.toLowerCase().trim();
     const syllable=(gs.currentSyllable||'').toLowerCase();
     if(w.length<3||!w.includes(syllable)){
-      socket.emit('wb_word_rejected',{reason:`Word must contain "${syllable}" and be at least 3 letters`});
+      socket.emit('wb_word_result',{playerId:socket.id,word:w,valid:false});
       return;
     }
     if(room.wbTimer){clearInterval(room.wbTimer);room.wbTimer=null;}
-    io.to(room.code).emit('wb_word_accepted',{word:w,playerId:socket.id,nickname:gs.players[socket.id]?.nickname||''});
+    io.to(room.code).emit('wb_word_result',{word:w,playerId:socket.id,nickname:gs.players[socket.id]?.nickname||'',valid:true});
     advanceWordBombTurn(room,false);
   });
 
