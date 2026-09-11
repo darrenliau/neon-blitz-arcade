@@ -24,8 +24,12 @@ export default function LobbyScreen() {
       setPlayers(Object.values(state.players));
     });
 
-    socket.on('game_started', (_data: { gameState: GameState }) => {
-      navigation.navigate('Game', { nickname, color });
+    socket.on('game_started', (data: { gameState: GameState }) => {
+      // GameScreen now only receives incremental state_delta events once
+      // playing; pass the full snapshot so it has a baseline before the
+      // first delta arrives (it can't rely on a periodic full re-broadcast
+      // anymore, and this event won't fire again for a late listener).
+      navigation.navigate('Game', { nickname, color, initialGameState: data.gameState });
     });
 
     return () => {

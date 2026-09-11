@@ -6,6 +6,7 @@ export const PLAYER_RADIUS = 18;
 export const BULLET_RADIUS = 6;
 export const MAX_PLAYERS = 8;
 export const GAME_TICK_RATE = 60;
+export const NETWORK_TICK_RATE = 20;
 export const BULLET_LIFETIME = 2.0;
 export const FIRE_COOLDOWN = 0.25;
 export const SERVER_PORT = 3000;

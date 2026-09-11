@@ -36,3 +36,12 @@ export interface InputState {
   angle: number;
   firing: boolean;
 }
+
+// Fields diffed against the last broadcast, keyed by player id.
+export type PlayerDelta = Partial<Pick<PlayerState, 'x' | 'y' | 'angle' | 'lives' | 'alive' | 'kills' | 'wins'>>;
+
+export interface StateDelta {
+  players: Record<string, PlayerDelta>;
+  bulletsSpawned: BulletState[];
+  bulletsRemoved: string[];
+}

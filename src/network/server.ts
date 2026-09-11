@@ -4,9 +4,9 @@ import { Server } from 'socket.io';
 import {
   ARENA_WIDTH, ARENA_HEIGHT, PLAYER_SPEED, BULLET_SPEED,
   PLAYER_RADIUS, BULLET_RADIUS, BULLET_LIFETIME, FIRE_COOLDOWN,
-  SERVER_PORT, SPAWN_POSITIONS, GAME_TICK_RATE, MAX_PLAYERS,
+  SERVER_PORT, SPAWN_POSITIONS, GAME_TICK_RATE, NETWORK_TICK_RATE, MAX_PLAYERS,
 } from '../game/constants';
-import { GameState, InputState } from './types';
+import { GameState, InputState, PlayerDelta, BulletState } from './types';
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -40,12 +40,25 @@ class GameRoom {
   bulletIdCounter = 0;
   lastTick = Date.now();
 
+  // Broadcast (network-tick) bookkeeping — separate from the 60Hz sim clock.
+  lastBroadcastAt = 0;
+  lastBroadcastPlayers: Record<string, { x: number; y: number; angle: number; lives: number; alive: boolean; kills: number; wins: number }> = {};
+  lastBroadcastBulletIds = new Set<string>();
+
   constructor(id: string) {
     this.id = id;
   }
 
   get playerCount() {
     return Object.keys(this.gameState.players).length;
+  }
+
+  // Call after any full GameState snapshot is emitted (join/game_started/new_round/disconnect)
+  // so the next delta diffs against a clean baseline instead of stale pre-snapshot values.
+  resetBroadcastBaseline() {
+    this.lastBroadcastPlayers = {};
+    this.lastBroadcastBulletIds = new Set();
+    this.lastBroadcastAt = 0;
   }
 
   tick() {
@@ -132,9 +145,55 @@ class GameRoom {
         this.gameState.winnerId = winner.id;
       }
       io.to(this.id).emit('round_end', { gameState: this.gameState });
+      return;
     }
 
-    io.to(this.id).emit('game_state', this.gameState);
+    if (now - this.lastBroadcastAt >= 1000 / NETWORK_TICK_RATE) {
+      this.lastBroadcastAt = now;
+      this.broadcastDelta();
+    }
+  }
+
+  private broadcastDelta() {
+    const playersDelta: Record<string, PlayerDelta> = {};
+
+    for (const player of Object.values(this.gameState.players)) {
+      const prev = this.lastBroadcastPlayers[player.id];
+      const x = Math.round(player.x);
+      const y = Math.round(player.y);
+      const changed: PlayerDelta = {};
+
+      if (!prev || prev.x !== x) changed.x = x;
+      if (!prev || prev.y !== y) changed.y = y;
+      if (!prev || prev.angle !== player.angle) changed.angle = player.angle;
+      if (!prev || prev.lives !== player.lives) changed.lives = player.lives;
+      if (!prev || prev.alive !== player.alive) changed.alive = player.alive;
+      if (!prev || prev.kills !== player.kills) changed.kills = player.kills;
+      if (!prev || prev.wins !== player.wins) changed.wins = player.wins;
+
+      if (Object.keys(changed).length > 0) {
+        playersDelta[player.id] = changed;
+      }
+      this.lastBroadcastPlayers[player.id] = {
+        x, y, angle: player.angle, lives: player.lives, alive: player.alive, kills: player.kills, wins: player.wins,
+      };
+    }
+    for (const id of Object.keys(this.lastBroadcastPlayers)) {
+      if (!this.gameState.players[id]) delete this.lastBroadcastPlayers[id];
+    }
+
+    const currentBulletIds = new Set(this.gameState.bullets.map(b => b.id));
+    const bulletsSpawned: BulletState[] = this.gameState.bullets
+      .filter(b => !this.lastBroadcastBulletIds.has(b.id))
+      .map(b => ({ ...b, x: Math.round(b.x), y: Math.round(b.y) }));
+    const bulletsRemoved = [...this.lastBroadcastBulletIds].filter(id => !currentBulletIds.has(id));
+    this.lastBroadcastBulletIds = currentBulletIds;
+
+    if (Object.keys(playersDelta).length === 0 && bulletsSpawned.length === 0 && bulletsRemoved.length === 0) {
+      return;
+    }
+
+    io.to(this.id).emit('state_delta', { players: playersDelta, bulletsSpawned, bulletsRemoved });
   }
 }
 
@@ -212,6 +271,7 @@ io.on('connection', (socket) => {
       alive: true,
     };
     room.inputs[socket.id] = { dx: 0, dy: 0, angle: 0, firing: false };
+    room.resetBroadcastBaseline();
     io.to(roomId).emit('game_state', room.gameState);
   });
 
@@ -232,6 +292,7 @@ io.on('connection', (socket) => {
     if (room.gameState.status === 'lobby') {
       room.gameState.status = 'playing';
       room.lastTick = Date.now();
+      room.resetBroadcastBaseline();
       io.to(roomId).emit('game_started', { gameState: room.gameState });
     }
   });
@@ -257,6 +318,7 @@ io.on('connection', (socket) => {
     }
     room.gameState.bullets = [];
     room.lastTick = Date.now();
+    room.resetBroadcastBaseline();
     io.to(roomId).emit('game_state', room.gameState);
   });
 
@@ -277,6 +339,7 @@ io.on('connection', (socket) => {
       return;
     }
 
+    room.resetBroadcastBaseline();
     io.to(roomId).emit('game_state', room.gameState);
   });
 });
