@@ -45,6 +45,11 @@ class GameRoom {
   lastBroadcastPlayers: Record<string, { x: number; y: number; angle: number; lives: number; alive: boolean; kills: number; wins: number }> = {};
   lastBroadcastBulletIds = new Set<string>();
 
+  // Last input sequence number processed per player, for client-side
+  // prediction reconciliation (Phase 4). Echoed to each player individually
+  // rather than bloating the broadcast player state that everyone receives.
+  lastProcessedSeq: Record<string, number> = {};
+
   constructor(id: string) {
     this.id = id;
   }
@@ -151,6 +156,22 @@ class GameRoom {
     if (now - this.lastBroadcastAt >= 1000 / NETWORK_TICK_RATE) {
       this.lastBroadcastAt = now;
       this.broadcastDelta();
+      this.broadcastAcks();
+    }
+  }
+
+  // Tells each player which of their own inputs is now reflected in the
+  // position just broadcast, so their client can discard acknowledged
+  // buffered inputs and reconcile. Sent as its own per-socket event (socket.io
+  // rooms every socket into a room named after its own id) instead of a field
+  // on PlayerDelta, since only the owning client cares about their own ack —
+  // broadcasting it to everyone would bloat the room-wide delta payload.
+  private broadcastAcks() {
+    for (const playerId of Object.keys(this.gameState.players)) {
+      const seq = this.lastProcessedSeq[playerId];
+      if (seq !== undefined) {
+        io.to(playerId).emit('input_ack', { seq });
+      }
     }
   }
 
@@ -270,7 +291,7 @@ io.on('connection', (socket) => {
       wins: 0,
       alive: true,
     };
-    room.inputs[socket.id] = { dx: 0, dy: 0, angle: 0, firing: false };
+    room.inputs[socket.id] = { dx: 0, dy: 0, angle: 0, firing: false, seq: 0 };
     room.resetBroadcastBaseline();
     io.to(roomId).emit('game_state', room.gameState);
   });
@@ -280,6 +301,8 @@ io.on('connection', (socket) => {
     if (!roomId) return;
     const room = rooms.get(roomId);
     if (!room) return;
+    if (input.seq <= (room.lastProcessedSeq[socket.id] ?? -1)) return; // stale/duplicate, ignore
+    room.lastProcessedSeq[socket.id] = input.seq;
     room.inputs[socket.id] = input;
   });
 
@@ -332,6 +355,7 @@ io.on('connection', (socket) => {
     delete room.gameState.players[socket.id];
     delete room.inputs[socket.id];
     delete room.fireCooldowns[socket.id];
+    delete room.lastProcessedSeq[socket.id];
 
     if (room.playerCount === 0) {
       rooms.delete(roomId);

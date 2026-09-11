@@ -35,6 +35,7 @@ export interface InputState {
   dy: number;
   angle: number;
   firing: boolean;
+  seq: number;
 }
 
 // Fields diffed against the last broadcast, keyed by player id.

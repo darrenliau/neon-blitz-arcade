@@ -3,6 +3,7 @@ import { GameState, InputState } from './types';
 
 let socket: Socket | null = null;
 let lastInputTime = 0;
+let inputSeq = 0;
 const INPUT_THROTTLE_MS = 1000 / 60; // 60/sec max
 
 export function connectToServer(
@@ -51,11 +52,16 @@ export function joinGame(nickname: string, color: string, roomId?: string) {
   socket?.emit('join', { nickname, color, roomId });
 }
 
-export function sendInput(input: InputState) {
+// Returns the sequence number assigned to this input (for client-side
+// prediction bookkeeping), or null if the call was throttled and nothing
+// was actually sent.
+export function sendInput(input: Omit<InputState, 'seq'>): number | null {
   const now = Date.now();
-  if (now - lastInputTime < INPUT_THROTTLE_MS) return;
+  if (now - lastInputTime < INPUT_THROTTLE_MS) return null;
   lastInputTime = now;
-  socket?.emit('input', input);
+  const seq = ++inputSeq;
+  socket?.emit('input', { ...input, seq });
+  return seq;
 }
 
 export function startGame() {

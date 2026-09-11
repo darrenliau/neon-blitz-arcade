@@ -29,14 +29,14 @@ export default function LobbyScreen() {
       // playing; pass the full snapshot so it has a baseline before the
       // first delta arrives (it can't rely on a periodic full re-broadcast
       // anymore, and this event won't fire again for a late listener).
-      navigation.navigate('Game', { nickname, color, initialGameState: data.gameState });
+      navigation.navigate('Game', { nickname, color, initialGameState: data.gameState, serverMode });
     });
 
     return () => {
       socket.off('game_state');
       socket.off('game_started');
     };
-  }, [navigation, nickname, color]);
+  }, [navigation, nickname, color, serverMode]);
 
   return (
     <View style={styles.container}>

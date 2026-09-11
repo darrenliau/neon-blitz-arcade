@@ -11,8 +11,8 @@ import { GameState } from '../network/types';
 export type RootStackParamList = {
   Setup: undefined;
   Lobby: { isHost: boolean; nickname: string; color: string; serverMode: 'central' | 'phone'; roomCode?: string };
-  Game: { nickname: string; color: string; initialGameState?: GameState };
-  RoundEnd: { gameState: GameState; nickname: string; color: string };
+  Game: { nickname: string; color: string; initialGameState?: GameState; serverMode: 'central' | 'phone' };
+  RoundEnd: { gameState: GameState; nickname: string; color: string; serverMode: 'central' | 'phone' };
   Leaderboard: { gameState: GameState };
 };
 

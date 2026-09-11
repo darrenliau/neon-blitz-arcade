@@ -35,7 +35,7 @@ export default function SetupScreen() {
       const handleState = (_state: GameState) => {};
       const handleRoundEnd = (_data: { gameState: GameState }) => {};
       const handleStarted = (_data: { gameState: GameState }) => {
-        navigation.navigate('Game', { nickname, color: playerColors[0] });
+        navigation.navigate('Game', { nickname, color: playerColors[0], serverMode: 'phone' });
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer('localhost', 3000, handleState, handleRoundEnd, handleStarted, handleDied);
@@ -60,7 +60,7 @@ export default function SetupScreen() {
       const handleState = (_state: GameState) => {};
       const handleRoundEnd = (_data: { gameState: GameState }) => {};
       const handleStarted = (_data: { gameState: GameState }) => {
-        navigation.navigate('Game', { nickname, color: playerColors[0] });
+        navigation.navigate('Game', { nickname, color: playerColors[0], serverMode: 'central' });
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied);
@@ -84,7 +84,7 @@ export default function SetupScreen() {
       const handleState = (_state: GameState) => {};
       const handleRoundEnd = (_data: { gameState: GameState }) => {};
       const handleStarted = (_data: { gameState: GameState }) => {
-        navigation.navigate('Game', { nickname, color });
+        navigation.navigate('Game', { nickname, color, serverMode: 'phone' });
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer(ip.trim(), 3000, handleState, handleRoundEnd, handleStarted, handleDied);
@@ -116,7 +116,7 @@ export default function SetupScreen() {
       const handleState = (_state: GameState) => {};
       const handleRoundEnd = (_data: { gameState: GameState }) => {};
       const handleStarted = (_data: { gameState: GameState }) => {
-        navigation.navigate('Game', { nickname, color });
+        navigation.navigate('Game', { nickname, color, serverMode: 'central' });
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied);

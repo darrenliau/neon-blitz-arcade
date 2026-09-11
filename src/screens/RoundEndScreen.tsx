@@ -13,14 +13,14 @@ type RoutePropType = RouteProp<RootStackParamList, 'RoundEnd'>;
 export default function RoundEndScreen() {
   const navigation = useNavigation<NavProp>();
   const route = useRoute<RoutePropType>();
-  const { gameState, nickname, color } = route.params;
+  const { gameState, nickname, color, serverMode } = route.params;
 
   const winner = gameState.winnerId ? gameState.players[gameState.winnerId] : null;
   const sorted = Object.values(gameState.players).sort((a, b) => b.kills - a.kills);
 
   function handleNextRound() {
     requestNewRound();
-    navigation.navigate('Game', { nickname, color });
+    navigation.navigate('Game', { nickname, color, serverMode });
   }
 
   function handleLeaderboard() {
