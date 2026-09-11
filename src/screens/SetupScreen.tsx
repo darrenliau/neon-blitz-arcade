@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View, TextInput, TouchableOpacity, StyleSheet, Text,
-  ActivityIndicator, Alert, ScrollView,
+  ActivityIndicator, Alert, ScrollView, Platform,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -10,11 +10,13 @@ import NeonText from '../components/NeonText';
 import { startServer } from '../network/server';
 import { connectToServer, joinGame } from '../network/client';
 import { getOrCreatePlayerId } from '../network/identity';
-import { SERVER_BASE_URL, parseServerUrl } from '../network/config';
+import { SERVER_BASE_URL, ARCADE_LOBBY_URL, parseServerUrl } from '../network/config';
 import { GameState } from '../network/types';
 import { RootStackParamList } from '../navigation/AppNavigator';
 
 type NavProp = NativeStackNavigationProp<RootStackParamList, 'Setup'>;
+
+const ARCADE_HANDOFF_DELAY_MS = 3000;
 
 export default function SetupScreen() {
   const navigation = useNavigation<NavProp>();
@@ -27,6 +29,19 @@ export default function SetupScreen() {
   const [loading, setLoading] = useState(false);
 
   const playerColors = COLORS.playerColors;
+
+  // Web demo convenience: the intro/choose screen briefly shows the Neon
+  // Blitz branding, then hands off to the wider ARCADE 101 game hub if the
+  // player doesn't interact first. Armed only while on 'choose' (the
+  // cleanup below disarms it the instant they tap HOST/JOIN and switch
+  // mode), so it never interrupts someone actually playing Neon Blitz.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || mode !== 'choose') return;
+    const timer = setTimeout(() => {
+      window.location.href = ARCADE_LOBBY_URL;
+    }, ARCADE_HANDOFF_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [mode]);
 
   async function handleHostPhone() {
     if (!nickname.trim()) { Alert.alert('Enter a nickname'); return; }
@@ -146,6 +161,9 @@ export default function SetupScreen() {
         <TouchableOpacity style={[styles.button, { borderColor: '#FF00FF' }]} onPress={() => setMode('join')}>
           <Text style={[styles.buttonText, { color: '#FF00FF' }]}>JOIN GAME</Text>
         </TouchableOpacity>
+        {Platform.OS === 'web' && (
+          <Text style={styles.arcadeHint}>Continuing to the full arcade shortly…</Text>
+        )}
       </View>
     );
   }
@@ -263,6 +281,13 @@ const styles = StyleSheet.create({
   },
   title: { marginBottom: 8, textAlign: 'center' },
   subtitle: { marginBottom: 40 },
+  arcadeHint: {
+    marginTop: 24,
+    color: '#555',
+    fontFamily: 'monospace',
+    fontSize: 11,
+    letterSpacing: 1,
+  },
   toggleRow: {
     flexDirection: 'row',
     width: '100%',
