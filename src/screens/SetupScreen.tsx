@@ -9,6 +9,7 @@ import { COLORS } from '../theme/colors';
 import NeonText from '../components/NeonText';
 import { startServer } from '../network/server';
 import { connectToServer, joinGame } from '../network/client';
+import { getOrCreatePlayerId } from '../network/identity';
 import { SERVER_BASE_URL, parseServerUrl } from '../network/config';
 import { GameState } from '../network/types';
 import { RootStackParamList } from '../navigation/AppNavigator';
@@ -39,7 +40,8 @@ export default function SetupScreen() {
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer('localhost', 3000, handleState, handleRoundEnd, handleStarted, handleDied);
-      joinGame(nickname, playerColors[0]);
+      const playerId = await getOrCreatePlayerId();
+      joinGame(nickname, playerColors[0], playerId);
       navigation.navigate('Lobby', { isHost: true, nickname, color: playerColors[0], serverMode: 'phone' });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -64,7 +66,8 @@ export default function SetupScreen() {
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied);
-      joinGame(nickname, playerColors[0], code);
+      const playerId = await getOrCreatePlayerId();
+      joinGame(nickname, playerColors[0], playerId, code);
       navigation.navigate('Lobby', { isHost: true, nickname, color: playerColors[0], serverMode: 'central', roomCode: code });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -88,7 +91,8 @@ export default function SetupScreen() {
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer(ip.trim(), 3000, handleState, handleRoundEnd, handleStarted, handleDied);
-      joinGame(nickname, color);
+      const playerId = await getOrCreatePlayerId();
+      joinGame(nickname, color, playerId);
       navigation.navigate('Lobby', { isHost: false, nickname, color, serverMode: 'phone' });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -120,7 +124,8 @@ export default function SetupScreen() {
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
       await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied);
-      joinGame(nickname, color, code);
+      const playerId = await getOrCreatePlayerId();
+      joinGame(nickname, color, playerId, code);
       navigation.navigate('Lobby', { isHost: false, nickname, color, serverMode: 'central', roomCode: code });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);

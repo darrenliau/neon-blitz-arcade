@@ -23,6 +23,9 @@ app.use((req, res, next) => {
 const DEFAULT_ROOM_ID = 'default';
 const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // excludes ambiguous 0/O/1/I
 const EMPTY_ROOM_TIMEOUT_MS = 5 * 60 * 1000;
+// Phase 5: how long a disconnected player is kept (frozen, not removed) in
+// an in-progress match before their slot is actually freed.
+const RECONNECT_GRACE_MS = 30 * 1000;
 
 function getSpawnPosition(index: number) {
   return SPAWN_POSITIONS[index % SPAWN_POSITIONS.length];
@@ -49,6 +52,10 @@ class GameRoom {
   // prediction reconciliation (Phase 4). Echoed to each player individually
   // rather than bloating the broadcast player state that everyone receives.
   lastProcessedSeq: Record<string, number> = {};
+
+  // Phase 5: pending removal timers for disconnected players, keyed by
+  // playerId, during their reconnection grace period in an in-progress match.
+  pendingRemovals: Record<string, ReturnType<typeof setTimeout>> = {};
 
   constructor(id: string) {
     this.id = id;
@@ -237,6 +244,30 @@ function generateRoomCode(): string {
   return code;
 }
 
+// Fully removes a player from a room (after the reconnect grace period
+// expires, or immediately for a lobby disconnect/genuine leave), reaping the
+// room itself if that was the last player.
+function removePlayer(room: GameRoom, roomId: string, playerId: string) {
+  const timer = room.pendingRemovals[playerId];
+  if (timer) {
+    clearTimeout(timer);
+    delete room.pendingRemovals[playerId];
+  }
+  delete room.gameState.players[playerId];
+  delete room.inputs[playerId];
+  delete room.fireCooldowns[playerId];
+  delete room.lastProcessedSeq[playerId];
+
+  if (room.playerCount === 0) {
+    rooms.delete(roomId);
+    console.log(`[*] Room ${roomId} empty — removed`);
+    return;
+  }
+
+  room.resetBroadcastBaseline();
+  io.to(roomId).emit('game_state', room.gameState);
+}
+
 app.post('/rooms', (req, res) => {
   const code = generateRoomCode();
   getOrCreateRoom(code);
@@ -265,45 +296,70 @@ app.get('/rooms/:code', (req, res) => {
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
-  socket.on('join', (info: { nickname: string; color: string; roomId?: string }) => {
+  socket.on('join', (info: { nickname: string; color: string; roomId?: string; playerId: string }) => {
     const roomId = info.roomId || DEFAULT_ROOM_ID;
     const room = getOrCreateRoom(roomId);
+    const playerId = info.playerId;
 
-    if (room.playerCount >= MAX_PLAYERS) {
+    // Phase 5: a matching persistent playerId already in this room's state
+    // means this is a reconnect (grace-period rejoin, or socket.io's own
+    // automatic reconnection after a network drop) — resume in place rather
+    // than treating them as a brand-new player.
+    const existing = room.gameState.players[playerId];
+
+    if (!existing && room.playerCount >= MAX_PLAYERS) {
       socket.emit('join_rejected', { reason: 'room_full' });
       return;
     }
 
     socket.join(roomId);
+    socket.join(playerId); // per-player room, used to target input_ack at just this client
     socket.data.roomId = roomId;
+    socket.data.playerId = playerId;
 
-    const spawnIndex = room.playerCount;
-    const spawn = getSpawnPosition(spawnIndex);
-    room.gameState.players[socket.id] = {
-      id: socket.id,
-      nickname: info.nickname,
-      color: info.color,
-      x: spawn.x,
-      y: spawn.y,
-      angle: 0,
-      lives: 3,
-      kills: 0,
-      wins: 0,
-      alive: true,
-    };
-    room.inputs[socket.id] = { dx: 0, dy: 0, angle: 0, firing: false, seq: 0 };
+    const pendingTimer = room.pendingRemovals[playerId];
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      delete room.pendingRemovals[playerId];
+    }
+
+    if (existing) {
+      // Reconnect: keep lives/kills/wins/position, just update identity
+      // fields and unfreeze their input.
+      existing.nickname = info.nickname;
+      existing.color = info.color;
+      room.inputs[playerId] = { dx: 0, dy: 0, angle: existing.angle, firing: false, seq: room.lastProcessedSeq[playerId] ?? 0 };
+    } else {
+      const spawnIndex = room.playerCount;
+      const spawn = getSpawnPosition(spawnIndex);
+      room.gameState.players[playerId] = {
+        id: playerId,
+        nickname: info.nickname,
+        color: info.color,
+        x: spawn.x,
+        y: spawn.y,
+        angle: 0,
+        lives: 3,
+        kills: 0,
+        wins: 0,
+        alive: true,
+      };
+      room.inputs[playerId] = { dx: 0, dy: 0, angle: 0, firing: false, seq: 0 };
+    }
+
     room.resetBroadcastBaseline();
     io.to(roomId).emit('game_state', room.gameState);
   });
 
   socket.on('input', (input: InputState) => {
     const roomId = socket.data.roomId as string | undefined;
-    if (!roomId) return;
+    const playerId = socket.data.playerId as string | undefined;
+    if (!roomId || !playerId) return;
     const room = rooms.get(roomId);
     if (!room) return;
-    if (input.seq <= (room.lastProcessedSeq[socket.id] ?? -1)) return; // stale/duplicate, ignore
-    room.lastProcessedSeq[socket.id] = input.seq;
-    room.inputs[socket.id] = input;
+    if (input.seq <= (room.lastProcessedSeq[playerId] ?? -1)) return; // stale/duplicate, ignore
+    room.lastProcessedSeq[playerId] = input.seq;
+    room.inputs[playerId] = input;
   });
 
   socket.on('start_game', () => {
@@ -348,23 +404,29 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     console.log('Client disconnected:', socket.id);
     const roomId = socket.data.roomId as string | undefined;
-    if (!roomId) return;
+    const playerId = socket.data.playerId as string | undefined;
+    if (!roomId || !playerId) return;
     const room = rooms.get(roomId);
     if (!room) return;
 
-    delete room.gameState.players[socket.id];
-    delete room.inputs[socket.id];
-    delete room.fireCooldowns[socket.id];
-    delete room.lastProcessedSeq[socket.id];
-
-    if (room.playerCount === 0) {
-      rooms.delete(roomId);
-      console.log(`[*] Room ${roomId} empty — removed`);
+    const inProgress = room.gameState.status === 'playing' || room.gameState.status === 'round_end';
+    if (!inProgress) {
+      // Nothing mid-match to preserve — remove immediately, same as before.
+      removePlayer(room, roomId, playerId);
       return;
     }
 
-    room.resetBroadcastBaseline();
-    io.to(roomId).emit('game_state', room.gameState);
+    // Phase 5: grace period — freeze the player in place instead of
+    // removing them, so a reconnect within the window resumes their
+    // lives/kills instead of appearing as a new player.
+    const player = room.gameState.players[playerId];
+    if (player) {
+      room.inputs[playerId] = { dx: 0, dy: 0, angle: player.angle, firing: false, seq: room.lastProcessedSeq[playerId] ?? 0 };
+    }
+    room.pendingRemovals[playerId] = setTimeout(() => {
+      delete room.pendingRemovals[playerId];
+      removePlayer(room, roomId, playerId);
+    }, RECONNECT_GRACE_MS);
   });
 });
 

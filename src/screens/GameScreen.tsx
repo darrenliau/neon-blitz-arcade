@@ -3,7 +3,7 @@ import { View, StyleSheet, Dimensions } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { GameState, StateDelta } from '../network/types';
-import { getSocket, sendInput } from '../network/client';
+import { getSocket, sendInput, getMyPlayerId } from '../network/client';
 import { ARENA_WIDTH, ARENA_HEIGHT, PLAYER_SPEED, PLAYER_RADIUS, NETWORK_TICK_RATE } from '../game/constants';
 import PlayerShip from '../components/PlayerShip';
 import BulletSprite from '../components/BulletSprite';
@@ -56,7 +56,9 @@ export default function GameScreen() {
   // (0,0) for the first broadcast interval after mounting.
   const localIdRef = useRef<string | null>(null);
   if (localIdRef.current === null) {
-    localIdRef.current = getSocket()?.id ?? null;
+    // The persistent playerId (Phase 5), not socket.id — GameState.players
+    // is now keyed by playerId so it survives a reconnect with a fresh socket.
+    localIdRef.current = getMyPlayerId();
   }
   const initialLocalPos = (() => {
     if (!isCentral || !initialGameState || !localIdRef.current) return null;

@@ -6,6 +6,9 @@ let lastInputTime = 0;
 let inputSeq = 0;
 const INPUT_THROTTLE_MS = 1000 / 60; // 60/sec max
 
+interface JoinInfo { nickname: string; color: string; roomId?: string; playerId: string }
+let lastJoinInfo: JoinInfo | null = null;
+
 export function connectToServer(
   ip: string,
   port: number,
@@ -28,9 +31,17 @@ export function connectToServer(
       timeout: 10000,
     });
 
+    let resolved = false;
     socket.on('connect', () => {
       console.log('Connected to server');
-      resolve(socket!);
+      // Automatic rejoin: covers socket.io's own reconnection after a
+      // transient network drop, so a dropped mid-match player resumes
+      // instead of sitting connected but absent from any room (Phase 5).
+      if (lastJoinInfo) socket!.emit('join', lastJoinInfo);
+      if (!resolved) {
+        resolved = true;
+        resolve(socket!);
+      }
     });
 
     socket.on('connect_error', (err) => {
@@ -48,8 +59,16 @@ export function connectToServer(
   });
 }
 
-export function joinGame(nickname: string, color: string, roomId?: string) {
-  socket?.emit('join', { nickname, color, roomId });
+export function joinGame(nickname: string, color: string, playerId: string, roomId?: string) {
+  lastJoinInfo = { nickname, color, roomId, playerId };
+  socket?.emit('join', lastJoinInfo);
+}
+
+// The persistent per-device id passed to the most recent joinGame() call,
+// i.e. this client's own key into GameState.players (Phase 5) — distinct
+// from the ephemeral socket.id, which changes on every reconnect.
+export function getMyPlayerId(): string | null {
+  return lastJoinInfo?.playerId ?? null;
 }
 
 // Returns the sequence number assigned to this input (for client-side
@@ -75,6 +94,7 @@ export function requestNewRound() {
 export function disconnectFromServer() {
   socket?.disconnect();
   socket = null;
+  lastJoinInfo = null;
 }
 
 export function getSocket() {
