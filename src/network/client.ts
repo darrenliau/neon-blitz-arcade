@@ -47,8 +47,8 @@ export function connectToServer(
   });
 }
 
-export function joinGame(nickname: string, color: string) {
-  socket?.emit('join', { nickname, color });
+export function joinGame(nickname: string, color: string, roomId?: string) {
+  socket?.emit('join', { nickname, color, roomId });
 }
 
 export function sendInput(input: InputState) {

@@ -1,4 +1,5 @@
 import http from 'http';
+import express from 'express';
 import { Server } from 'socket.io';
 import {
   ARENA_WIDTH, ARENA_HEIGHT, PLAYER_SPEED, BULLET_SPEED,
@@ -7,10 +8,21 @@ import {
 } from '../game/constants';
 import { GameState, InputState } from './types';
 
-const httpServer = http.createServer();
+const app = express();
+const httpServer = http.createServer(app);
 const io = new Server(httpServer, { cors: { origin: '*' } });
 
+app.use((req, res, next) => {
+  res.header('Access-Control-Allow-Origin', '*');
+  res.header('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+  res.header('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') { res.sendStatus(204); return; }
+  next();
+});
+
 const DEFAULT_ROOM_ID = 'default';
+const ROOM_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // excludes ambiguous 0/O/1/I
+const EMPTY_ROOM_TIMEOUT_MS = 5 * 60 * 1000;
 
 function getSpawnPosition(index: number) {
   return SPAWN_POSITIONS[index % SPAWN_POSITIONS.length];
@@ -136,6 +148,39 @@ function getOrCreateRoom(roomId: string): GameRoom {
   }
   return room;
 }
+
+function generateRoomCode(): string {
+  let code: string;
+  do {
+    code = Array.from({ length: 4 }, () => ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)]).join('');
+  } while (rooms.has(code));
+  return code;
+}
+
+app.post('/rooms', (req, res) => {
+  const code = generateRoomCode();
+  getOrCreateRoom(code);
+
+  // No "disconnect" event fires if nobody ever joins, so reap it on a timer.
+  setTimeout(() => {
+    const room = rooms.get(code);
+    if (room && room.playerCount === 0) {
+      rooms.delete(code);
+      console.log(`[*] Room ${code} reaped — nobody joined within ${EMPTY_ROOM_TIMEOUT_MS}ms`);
+    }
+  }, EMPTY_ROOM_TIMEOUT_MS);
+
+  res.json({ code });
+});
+
+app.get('/rooms/:code', (req, res) => {
+  const room = rooms.get(req.params.code.toUpperCase());
+  if (!room) {
+    res.json({ exists: false, playerCount: 0 });
+    return;
+  }
+  res.json({ exists: true, playerCount: room.playerCount });
+});
 
 io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);

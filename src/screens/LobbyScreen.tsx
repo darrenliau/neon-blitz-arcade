@@ -13,7 +13,7 @@ type RoutePropType = RouteProp<RootStackParamList, 'Lobby'>;
 export default function LobbyScreen() {
   const navigation = useNavigation<NavProp>();
   const route = useRoute<RoutePropType>();
-  const { isHost, nickname, color } = route.params;
+  const { isHost, nickname, color, serverMode, roomCode } = route.params;
   const [players, setPlayers] = useState<PlayerState[]>([]);
 
   useEffect(() => {
@@ -37,6 +37,9 @@ export default function LobbyScreen() {
   return (
     <View style={styles.container}>
       <NeonText size={28} color="#00FFFF" style={styles.title}>LOBBY</NeonText>
+      <NeonText size={10} color={serverMode === 'central' ? '#00FF41' : '#FFE600'} style={styles.modeLabel}>
+        {serverMode === 'central' ? `SERVER: CENTRAL${roomCode ? ` · ROOM ${roomCode}` : ''}` : 'SERVER: THIS PHONE (LAN)'}
+      </NeonText>
       <NeonText size={12} color="#888" style={styles.sub}>WAITING FOR PLAYERS...</NeonText>
       <FlatList
         data={players}
@@ -61,6 +64,7 @@ export default function LobbyScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#0A0A0F', padding: 24, alignItems: 'center' },
   title: { marginTop: 48, marginBottom: 8 },
+  modeLabel: { marginBottom: 8 },
   sub: { marginBottom: 32 },
   list: { width: '100%' },
   playerRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#1A1A2E' },
