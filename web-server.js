@@ -659,8 +659,8 @@ app.get('/info',(req,res)=>{
     for(const a of iface) if(a.family==='IPv4'&&!a.internal){localIp=a.address;break;}
   res.json({ip:localIp,port:PORT});
 });
-app.use(express.static(path.join(__dirname,'public')));
-app.get('/{*splat}',(req,res)=>res.sendFile(path.join(__dirname,'public','index.html')));
+app.use(express.static(path.join(__dirname,'arcade-public')));
+app.get('/{*splat}',(req,res)=>res.sendFile(path.join(__dirname,'arcade-public','index.html')));
 
 // ── Rooms ────────────────────────────────────────────────────────
 const rooms=new Map();
