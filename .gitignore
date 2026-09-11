@@ -32,9 +32,14 @@ yarn-error.*
 
 # local env files
 .env*.local
+# docker compose reads DOMAIN from here (per-deployment, not shared)
+.env
 
 # typescript
 *.tsbuildinfo
+
+# compiled standalone server output (see tsconfig.server.json / Dockerfile)
+dist-server/
 
 # generated native folders
 /ios

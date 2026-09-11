@@ -5,9 +5,10 @@ export const SERVER_BASE_URL = process.env.EXPO_PUBLIC_SERVER_URL || 'http://192
 
 // Manual parse instead of the WHATWG URL global — not guaranteed to be
 // polyfilled in the React Native runtime.
-export function parseServerUrl(url: string = SERVER_BASE_URL): { host: string; port: number } {
-  const match = url.match(/^https?:\/\/([^:/]+)(?::(\d+))?/);
-  const host = match?.[1] ?? url;
-  const port = match?.[2] ? parseInt(match[2], 10) : 3000;
-  return { host, port };
+export function parseServerUrl(url: string = SERVER_BASE_URL): { host: string; port: number; secure: boolean } {
+  const match = url.match(/^(https?):\/\/([^:/]+)(?::(\d+))?/);
+  const secure = match?.[1] === 'https';
+  const host = match?.[2] ?? url;
+  const port = match?.[3] ? parseInt(match[3], 10) : (secure ? 443 : 3000);
+  return { host, port, secure };
 }

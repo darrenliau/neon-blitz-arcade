@@ -19,7 +19,10 @@
         "NSBonjourServices": [
           "_neonblitz._tcp",
           "_neonblitz._tcp"
-        ]
+        ],
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        }
       },
       "bundleIdentifier": "com.anonymous.neon-blitz"
     },

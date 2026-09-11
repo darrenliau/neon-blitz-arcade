@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity, Text, FlatList } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import NeonText from '../components/NeonText';
 import { requestNewRound } from '../network/client';
+import { getBlockedPlayerIds } from '../network/moderation';
 import { PlayerState } from '../network/types';
 import { RootStackParamList } from '../navigation/AppNavigator';
 
@@ -14,9 +15,16 @@ export default function RoundEndScreen() {
   const navigation = useNavigation<NavProp>();
   const route = useRoute<RoutePropType>();
   const { gameState, nickname, color, serverMode } = route.params;
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    getBlockedPlayerIds().then(ids => setBlockedIds(new Set(ids)));
+  }, []);
 
   const winner = gameState.winnerId ? gameState.players[gameState.winnerId] : null;
-  const sorted = Object.values(gameState.players).sort((a, b) => b.kills - a.kills);
+  const sorted = Object.values(gameState.players)
+    .filter(p => !blockedIds.has(p.id))
+    .sort((a, b) => b.kills - a.kills);
 
   function handleNextRound() {
     requestNewRound();

@@ -58,14 +58,14 @@ export default function SetupScreen() {
       const res = await fetch(`${SERVER_BASE_URL}/rooms`, { method: 'POST' });
       if (!res.ok) throw new Error('Failed to create room on central server');
       const { code } = await res.json();
-      const { host, port } = parseServerUrl();
+      const { host, port, secure } = parseServerUrl();
       const handleState = (_state: GameState) => {};
       const handleRoundEnd = (_data: { gameState: GameState }) => {};
       const handleStarted = (_data: { gameState: GameState }) => {
         navigation.navigate('Game', { nickname, color: playerColors[0], serverMode: 'central' });
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
-      await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied);
+      await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied, secure);
       const playerId = await getOrCreatePlayerId();
       joinGame(nickname, playerColors[0], playerId, code);
       navigation.navigate('Lobby', { isHost: true, nickname, color: playerColors[0], serverMode: 'central', roomCode: code });
@@ -116,14 +116,14 @@ export default function SetupScreen() {
       }
       const colorIndex = Math.floor(Math.random() * playerColors.length);
       const color = playerColors[colorIndex];
-      const { host, port } = parseServerUrl();
+      const { host, port, secure } = parseServerUrl();
       const handleState = (_state: GameState) => {};
       const handleRoundEnd = (_data: { gameState: GameState }) => {};
       const handleStarted = (_data: { gameState: GameState }) => {
         navigation.navigate('Game', { nickname, color, serverMode: 'central' });
       };
       const handleDied = (_data: { playerId: string; killerId: string }) => {};
-      await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied);
+      await connectToServer(host, port, handleState, handleRoundEnd, handleStarted, handleDied, secure);
       const playerId = await getOrCreatePlayerId();
       joinGame(nickname, color, playerId, code);
       navigation.navigate('Lobby', { isHost: false, nickname, color, serverMode: 'central', roomCode: code });

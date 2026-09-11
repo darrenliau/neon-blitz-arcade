@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, TouchableOpacity, Text, FlatList } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, StyleSheet, TouchableOpacity, Text, FlatList, Alert } from 'react-native';
 import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import NeonText from '../components/NeonText';
-import { getSocket, startGame } from '../network/client';
+import { getSocket, startGame, getMyPlayerId, reportPlayer } from '../network/client';
+import { getBlockedPlayerIds, blockPlayer } from '../network/moderation';
 import { GameState, PlayerState } from '../network/types';
 import { RootStackParamList } from '../navigation/AppNavigator';
 
@@ -15,6 +16,39 @@ export default function LobbyScreen() {
   const route = useRoute<RoutePropType>();
   const { isHost, nickname, color, serverMode, roomCode } = route.params;
   const [players, setPlayers] = useState<PlayerState[]>([]);
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
+  const myPlayerId = getMyPlayerId();
+
+  useEffect(() => {
+    getBlockedPlayerIds().then(ids => setBlockedIds(new Set(ids)));
+  }, []);
+
+  // App Store readiness: tapping another player offers block/report — the
+  // minimal abuse-handling path for apps with live user-to-user interaction.
+  const handlePlayerPress = useCallback((player: PlayerState) => {
+    if (player.id === myPlayerId) return;
+    Alert.alert(player.nickname, undefined, [
+      {
+        text: 'Block Player',
+        style: 'destructive',
+        onPress: () => {
+          blockPlayer(player.id).then(() => {
+            setBlockedIds(prev => new Set(prev).add(player.id));
+          });
+        },
+      },
+      {
+        text: 'Report Player',
+        onPress: () => {
+          reportPlayer(player.id, 'reported_from_lobby');
+          Alert.alert('Reported', 'Thanks — this has been sent to the developer.');
+        },
+      },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
+  }, [myPlayerId]);
+
+  const visiblePlayers = players.filter(p => !blockedIds.has(p.id));
 
   useEffect(() => {
     const socket = getSocket();
@@ -46,13 +80,17 @@ export default function LobbyScreen() {
       </NeonText>
       <NeonText size={12} color="#888" style={styles.sub}>WAITING FOR PLAYERS...</NeonText>
       <FlatList
-        data={players}
+        data={visiblePlayers}
         keyExtractor={item => item.id}
         renderItem={({ item }) => (
-          <View style={styles.playerRow}>
+          <TouchableOpacity
+            style={styles.playerRow}
+            disabled={item.id === myPlayerId}
+            onPress={() => handlePlayerPress(item)}
+          >
             <View style={[styles.colorDot, { backgroundColor: item.color }]} />
             <Text style={[styles.playerName, { color: item.color }]}>{item.nickname}</Text>
-          </View>
+          </TouchableOpacity>
         )}
         style={styles.list}
       />

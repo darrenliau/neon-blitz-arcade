@@ -16,13 +16,15 @@ export function connectToServer(
   onRoundEnd: (data: { gameState: GameState }) => void,
   onStarted: (data: { gameState: GameState }) => void,
   onPlayerDied: (data: { playerId: string; killerId: string }) => void,
+  secure: boolean = false, // true selects https:// (socket.io then negotiates wss); LAN/phone hosts have no TLS cert, so they stay plain http
 ): Promise<Socket> {
   return new Promise((resolve, reject) => {
     if (socket) {
       socket.disconnect();
     }
 
-    socket = io(`http://${ip}:${port}`, {
+    const scheme = secure ? 'https' : 'http';
+    socket = io(`${scheme}://${ip}:${port}`, {
       transports: ['websocket'],   // polling breaks in React Native
       forceNew: true,
       reconnection: true,
@@ -89,6 +91,13 @@ export function startGame() {
 
 export function requestNewRound() {
   socket?.emit('new_round');
+}
+
+// App Store readiness: reports another player's persistent id to the server
+// operator (logged server-side, see server.ts) — the minimal abuse-reporting
+// path expected for apps with live user-to-user interaction.
+export function reportPlayer(reportedPlayerId: string, reason?: string) {
+  socket?.emit('report_player', { reportedPlayerId, reason });
 }
 
 export function disconnectFromServer() {

@@ -1,4 +1,6 @@
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
 import express from 'express';
 import { Server } from 'socket.io';
 import {
@@ -26,6 +28,17 @@ const EMPTY_ROOM_TIMEOUT_MS = 5 * 60 * 1000;
 // Phase 5: how long a disconnected player is kept (frozen, not removed) in
 // an in-progress match before their slot is actually freed.
 const RECONNECT_GRACE_MS = 30 * 1000;
+// Phase 6: cap on how long graceful shutdown waits for in-progress matches
+// to finish before forcing an exit, so a stuck/abandoned match can't block
+// a deploy indefinitely.
+const DRAIN_TIMEOUT_MS = 2 * 60 * 1000;
+// Abuse reports are appended here as JSON lines. Relative to cwd rather
+// than __dirname so it lands in the same place whether run from source via
+// ts-node or from the compiled dist-server/ output, and overridable so the
+// container can point it at a writable mounted volume (see Dockerfile).
+const REPORTS_LOG_PATH = process.env.REPORTS_LOG_PATH || path.join(process.cwd(), 'reports.log');
+
+let draining = false;
 
 function getSpawnPosition(index: number) {
   return SPAWN_POSITIONS[index % SPAWN_POSITIONS.length];
@@ -268,7 +281,23 @@ function removePlayer(room: GameRoom, roomId: string, playerId: string) {
   io.to(roomId).emit('game_state', room.gameState);
 }
 
+// Phase 6: orchestrator/load-balancer health check. Reports 503 while
+// draining so a deploy stops routing new traffic here before it exits.
+app.get('/health', (req, res) => {
+  const players = [...rooms.values()].reduce((sum, r) => sum + r.playerCount, 0);
+  res.status(draining ? 503 : 200).json({
+    status: draining ? 'draining' : 'ok',
+    rooms: rooms.size,
+    players,
+    uptimeSeconds: Math.round(process.uptime()),
+  });
+});
+
 app.post('/rooms', (req, res) => {
+  if (draining) {
+    res.status(503).json({ error: 'server_draining' });
+    return;
+  }
   const code = generateRoomCode();
   getOrCreateRoom(code);
 
@@ -428,6 +457,27 @@ io.on('connection', (socket) => {
       removePlayer(room, roomId, playerId);
     }, RECONNECT_GRACE_MS);
   });
+
+  // App Store readiness: minimal abuse-reporting path (Apple Guideline 1.2
+  // expects live user-to-user interaction to have a way to report abuse).
+  // Logged to a file for the operator to review — no moderation dashboard,
+  // this is intentionally the smallest thing that satisfies the requirement.
+  socket.on('report_player', (data: { reportedPlayerId: string; reason?: string }) => {
+    const roomId = socket.data.roomId as string | undefined;
+    const reporterId = socket.data.playerId as string | undefined;
+    if (!reporterId || !data?.reportedPlayerId) return;
+    const entry = {
+      time: new Date().toISOString(),
+      roomId: roomId ?? null,
+      reporterId,
+      reportedPlayerId: data.reportedPlayerId,
+      reason: data.reason ?? null,
+    };
+    fs.appendFile(REPORTS_LOG_PATH, JSON.stringify(entry) + '\n', (err) => {
+      if (err) console.error('[!] Failed to write report:', err);
+    });
+    console.log('[report]', entry);
+  });
 });
 
 // Single shared tick loop; each room tracks its own lastTick so dt stays
@@ -447,5 +497,44 @@ export function startServer() {
     httpServer.on('error', reject);
   });
 }
+
+// Phase 6: graceful drain — deploys (docker stop / orchestrator rollout)
+// send SIGTERM. Stop admitting new rooms (see /health and POST /rooms
+// above) and wait for in-progress matches to finish naturally instead of
+// killing them mid-round, capped at DRAIN_TIMEOUT_MS so an abandoned or
+// stuck match can't block a deploy forever.
+function gracefulShutdown(signal: string) {
+  if (draining) return;
+  draining = true;
+
+  const inProgressCount = () =>
+    [...rooms.values()].filter(r => r.gameState.status === 'playing' || r.gameState.status === 'round_end').length;
+
+  console.log(`[*] ${signal} received — draining (${inProgressCount()} in-progress match(es))...`);
+
+  const finish = () => {
+    console.log('[*] Shutdown complete.');
+    httpServer.close(() => process.exit(0));
+    // In case some socket keeps the server from closing promptly.
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  const poll = setInterval(() => {
+    if (inProgressCount() === 0) {
+      clearInterval(poll);
+      clearTimeout(hardCap);
+      finish();
+    }
+  }, 1000);
+
+  const hardCap = setTimeout(() => {
+    clearInterval(poll);
+    console.log('[*] Drain timeout reached with matches still in progress — forcing shutdown.');
+    finish();
+  }, DRAIN_TIMEOUT_MS);
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 export { io };
