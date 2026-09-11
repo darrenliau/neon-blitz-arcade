@@ -7,6 +7,11 @@ const path = require('path');
 const ARENA_WIDTH=375,ARENA_HEIGHT=700,PLAYER_SPEED=180,BULLET_SPEED=400;
 const PLAYER_RADIUS=18,BULLET_RADIUS=6,BULLET_LIFETIME=2.0,FIRE_COOLDOWN=0.25;
 const GAME_TICK_RATE=60,PORT=8090;
+// Neon Blitz netcode (mirrors the standalone Expo app's server.ts): sim
+// stays at GAME_TICK_RATE, but broadcasts go out at the much cheaper
+// NETWORK_TICK_RATE as deltas instead of a full game_state every tick.
+const NB_NETWORK_TICK_RATE=20;
+const NB_RECONNECT_GRACE_MS=30*1000;
 const SNAKE_GRID=20;
 const PIC_TURN_TIME=80;
 const SPAWN_POSITIONS=[
@@ -729,7 +734,10 @@ function createRoom(gameType,options={}){
     inputs:{},cooldowns:{},bulletId:0,lastTick:Date.now(),
     picTimer:null,wbTimer:null,triviaTimer:null,
     usedWords:new Set(),
-    readyPlayers:new Set()
+    readyPlayers:new Set(),
+    // Neon Blitz only, harmless/unused for every other game type.
+    lastBroadcastAt:0,lastBroadcastPlayers:{},lastBroadcastBulletIds:new Set(),
+    lastProcessedSeq:{},pendingRemovals:{},neonHostPid:null
   };
   rooms.set(code,room);
   return room;
@@ -741,6 +749,7 @@ function deleteRoom(code){
   if(room.picTimer){clearInterval(room.picTimer);room.picTimer=null;}
   if(room.wbTimer){clearInterval(room.wbTimer);room.wbTimer=null;}
   if(room.triviaTimer){clearInterval(room.triviaTimer);room.triviaTimer=null;}
+  for(const t of Object.values(room.pendingRemovals||{})) clearTimeout(t);
   rooms.delete(code);
 }
 
@@ -794,8 +803,104 @@ function tickRoom(room){
     if(w){w.wins++;gs.winnerId=w.id;}
     const pub={...gs,hostId:room.hostId};
     io.to(room.code).emit('round_end',{gameState:pub});
+    return; // full snapshot already sent; don't also emit a delta this tick
   }
-  io.to(room.code).emit('game_state',{...gs,hostId:room.hostId});
+
+  if(now-room.lastBroadcastAt>=1000/NB_NETWORK_TICK_RATE){
+    room.lastBroadcastAt=now;
+    broadcastNeonDelta(room);
+    broadcastNeonAcks(room);
+  }
+}
+
+// Call after any full game_state snapshot (join/create/new_round/reset/
+// reconnect-driven resync) so the next delta diffs against a clean
+// baseline instead of stale pre-snapshot values.
+function resetNeonBroadcastBaseline(room){
+  room.lastBroadcastPlayers={};
+  room.lastBroadcastBulletIds=new Set();
+  room.lastBroadcastAt=0;
+}
+
+// Per-player input_ack, targeted via the per-playerId room every neon_blitz
+// socket joins (see create_room/join_room) — only the owning client cares
+// about their own ack, so this stays off the room-wide delta payload.
+function broadcastNeonAcks(room){
+  for(const pid of Object.keys(room.gameState.players)){
+    const seq=room.lastProcessedSeq[pid];
+    if(seq!==undefined) io.to(pid).emit('input_ack',{seq});
+  }
+}
+
+function broadcastNeonDelta(room){
+  const gs=room.gameState;
+  const playersDelta={};
+  for(const p of Object.values(gs.players)){
+    const prev=room.lastBroadcastPlayers[p.id];
+    const x=Math.round(p.x),y=Math.round(p.y);
+    const changed={};
+    if(!prev||prev.x!==x) changed.x=x;
+    if(!prev||prev.y!==y) changed.y=y;
+    if(!prev||prev.angle!==p.angle) changed.angle=p.angle;
+    if(!prev||prev.lives!==p.lives) changed.lives=p.lives;
+    if(!prev||prev.alive!==p.alive) changed.alive=p.alive;
+    if(!prev||prev.kills!==p.kills) changed.kills=p.kills;
+    if(!prev||prev.wins!==p.wins) changed.wins=p.wins;
+    if(Object.keys(changed).length>0) playersDelta[p.id]=changed;
+    room.lastBroadcastPlayers[p.id]={x,y,angle:p.angle,lives:p.lives,alive:p.alive,kills:p.kills,wins:p.wins};
+  }
+  for(const id of Object.keys(room.lastBroadcastPlayers)){
+    if(!gs.players[id]) delete room.lastBroadcastPlayers[id];
+  }
+
+  const currentBulletIds=new Set(gs.bullets.map(b=>b.id));
+  const bulletsSpawned=gs.bullets
+    .filter(b=>!room.lastBroadcastBulletIds.has(b.id))
+    .map(b=>({...b,x:Math.round(b.x),y:Math.round(b.y)}));
+  const bulletsRemoved=[...room.lastBroadcastBulletIds].filter(id=>!currentBulletIds.has(id));
+  room.lastBroadcastBulletIds=currentBulletIds;
+
+  if(Object.keys(playersDelta).length===0&&bulletsSpawned.length===0&&bulletsRemoved.length===0) return;
+  io.to(room.code).emit('state_delta',{players:playersDelta,bulletsSpawned,bulletsRemoved});
+}
+
+// Fully removes a neon_blitz player (after their reconnect grace period
+// expires, or if they never reconnect), reaping the room if that was the
+// last player. Duplicates the small amount of generic-disconnect-path logic
+// it needs (readyPlayers/host-transfer/player_left/game_state) rather than
+// routing through the shared multi-game disconnect handler, so this stays
+// fully isolated from the other 7 games' disconnect behavior.
+function removeNeonPlayer(room,code,pid){
+  const timer=room.pendingRemovals[pid];
+  if(timer){clearTimeout(timer);delete room.pendingRemovals[pid];}
+  const gs=room.gameState;
+  const leftNick=gs.players[pid]?.nickname||'A player';
+  room.readyPlayers.delete(pid);
+  delete gs.players[pid];
+  delete room.inputs[pid];
+  delete room.cooldowns[pid];
+  delete room.lastProcessedSeq[pid];
+  io.to(code).emit('player_left',{name:leftNick});
+
+  if(Object.keys(gs.players).length===0){deleteRoom(code);return;}
+
+  if(room.hostId===pid||room.neonHostPid===pid){
+    const remaining=Object.keys(gs.players);
+    if(remaining.length>0){
+      const newHostId=remaining[0];
+      room.hostId=newHostId;
+      room.neonHostPid=newHostId;
+      gs.hostId=newHostId;
+      room.readyPlayers.add(newHostId);
+      io.to(code).emit('host_transferred',{newHostId,newHostName:gs.players[newHostId]?.nickname||'Player'});
+    }
+  }
+
+  resetNeonBroadcastBaseline(room);
+  io.to(code).emit('game_state',{...gs,hostId:room.hostId});
+  const readyMap={};
+  for(const id of Object.keys(gs.players)) readyMap[id]=room.readyPlayers.has(id);
+  io.to(code).emit('ready_update',{readyMap});
 }
 
 setInterval(()=>{
@@ -1370,7 +1475,7 @@ function actuallyStartGame(room){
 // ── Socket.IO ────────────────────────────────────────────────────
 io.on('connection',socket=>{
 
-  socket.on('create_room',({gameType,nickname,color,language,category,difficulty,draws,customWords,pack,isPro})=>{
+  socket.on('create_room',({gameType,nickname,color,language,category,difficulty,draws,customWords,pack,isPro,playerId})=>{
     let options={};
     if(gameType==='pictionary') options={language:language||'en',category:category||'all',difficulty:difficulty||'easy',draws:draws||1,customWords:customWords||[],pack:pack||null};
     else if(gameType==='word_bomb') options={language:language||'en'};
@@ -1395,10 +1500,18 @@ io.on('connection',socket=>{
     gs.hostId=room.hostId;
     room.readyPlayers.add(socket.id);
     if(gameType==='neon_blitz'){
+      // Persistent per-device id (not socket.id) so a reconnect later resumes
+      // this player instead of appearing new. A brand-new room never has an
+      // existing player to reconnect to, so this is always the fresh-join path.
+      const pid=playerId||socket.id;
+      socket.data.playerId=pid;
+      socket.join(pid); // per-player room, used to target input_ack at just this client
+      room.neonHostPid=pid; // tracks host by persistent id so a reconnecting host regains host_id below
       const sp=SPAWN_POSITIONS[0];
-      gs.players[socket.id]={id:socket.id,nickname:nickname||'PILOT',color:color||'#00FFFF',
+      gs.players[pid]={id:pid,nickname:nickname||'PILOT',color:color||'#00FFFF',
         x:sp.x,y:sp.y,angle:0,lives:3,kills:0,wins:0,alive:true};
-      room.inputs[socket.id]={dx:0,dy:0,angle:0,firing:false};
+      room.inputs[pid]={dx:0,dy:0,angle:0,firing:false,seq:0};
+      resetNeonBroadcastBaseline(room);
     } else {
       gs.players[socket.id]={id:socket.id,nickname:nickname||'PLAYER',color:color||'#00FFFF',score:0,hasGuessed:false};
     }
@@ -1426,18 +1539,24 @@ io.on('connection',socket=>{
       language:gs.language,category:gs.category,difficulty:gs.difficulty,pack:gs.pack});
   });
 
-  socket.on('join_room',({code,nickname,color})=>{
+  socket.on('join_room',({code,nickname,color,playerId})=>{
     const room=rooms.get((code||'').toUpperCase().trim());
     if(!room){socket.emit('room_error',{message:'Room not found. Check the code and try again.'});return;}
     const gs=room.gameState;
-    if(gs.status!=='lobby'){
+    // A matching persistent playerId already present in a neon_blitz room
+    // means this is a reconnect (grace-period rejoin, or socket.io's own
+    // automatic reconnection after a network drop) — let it through the
+    // lobby-only/capacity gates below, which exist to stop new players from
+    // joining mid-match, not to block someone already in the match.
+    const neonExisting=(room.gameType==='neon_blitz'&&playerId)?gs.players[playerId]:null;
+    if(gs.status!=='lobby'&&!neonExisting){
       socket.emit('room_error',{message:'Game already in progress'});return;
     }
     if(gs.status==='game_end'){
       socket.emit('room_error',{message:'Game has ended. Ask the host to play again.'});return;
     }
     const maxPlayers=room.isPro?20:6;
-    if(Object.keys(gs.players).length>=maxPlayers){
+    if(!neonExisting&&Object.keys(gs.players).length>=maxPlayers){
       socket.emit('room_error',{message:`Room is full (${maxPlayers} players max${!room.isPro?' · Host needs Pro for up to 20':''})`});
       return;
     }
@@ -1445,11 +1564,32 @@ io.on('connection',socket=>{
     socket.data.playerId=socket.id;
     socket.join(room.code);
     if(room.gameType==='neon_blitz'){
-      const idx=Object.keys(gs.players).length;
-      const sp=SPAWN_POSITIONS[idx%8];
-      gs.players[socket.id]={id:socket.id,nickname:nickname||'PILOT',color:color||'#00FFFF',
-        x:sp.x,y:sp.y,angle:0,lives:3,kills:0,wins:0,alive:true};
-      room.inputs[socket.id]={dx:0,dy:0,angle:0,firing:false};
+      const pid=playerId||socket.id;
+      socket.data.playerId=pid;
+      socket.join(pid);
+      const pendingTimer=room.pendingRemovals[pid];
+      if(pendingTimer){clearTimeout(pendingTimer);delete room.pendingRemovals[pid];}
+      if(neonExisting){
+        // Reconnect: keep lives/kills/wins/position, just refresh identity
+        // fields and unfreeze their input.
+        neonExisting.nickname=nickname||neonExisting.nickname;
+        neonExisting.color=color||neonExisting.color;
+        room.inputs[pid]={dx:0,dy:0,angle:neonExisting.angle,firing:false,seq:room.lastProcessedSeq[pid]||0};
+        if(room.neonHostPid===pid){
+          // They were the host before disconnecting — regain host_id under
+          // the new socket.id so host-gated actions (start/stop) work again.
+          room.hostId=socket.id;
+          gs.hostId=socket.id;
+          room.readyPlayers.add(socket.id);
+        }
+      } else {
+        const idx=Object.keys(gs.players).length;
+        const sp=SPAWN_POSITIONS[idx%8];
+        gs.players[pid]={id:pid,nickname:nickname||'PILOT',color:color||'#00FFFF',
+          x:sp.x,y:sp.y,angle:0,lives:3,kills:0,wins:0,alive:true};
+        room.inputs[pid]={dx:0,dy:0,angle:0,firing:false,seq:0};
+      }
+      resetNeonBroadcastBaseline(room);
     } else {
       gs.players[socket.id]={id:socket.id,nickname:nickname||'PLAYER',color:color||'#00FFFF',score:0,hasGuessed:false};
     }
@@ -1530,6 +1670,7 @@ io.on('connection',socket=>{
       const s=SPAWN_POSITIONS[i++%8];p.x=s.x;p.y=s.y;p.lives=3;p.alive=true;p.angle=0;
     }
     room.lastTick=Date.now();
+    resetNeonBroadcastBaseline(room);
     io.to(room.code).emit('game_state',{...gs,hostId:room.hostId});
   });
 
@@ -1591,6 +1732,7 @@ io.on('connection',socket=>{
       for(const p of Object.values(gs.players)){
         const s=SPAWN_POSITIONS[i++%8];p.x=s.x;p.y=s.y;p.kills=0;p.wins=0;p.lives=3;p.alive=true;p.angle=0;
       }
+      resetNeonBroadcastBaseline(room);
       io.to(room.code).emit('game_state',{...gs,hostId:room.hostId});
     } else if(room.gameType==='pictionary'){
       const gs=room.gameState;
@@ -1634,7 +1776,14 @@ io.on('connection',socket=>{
 
   socket.on('input',inp=>{
     const room=rooms.get(socket.data.roomCode);
-    if(room&&room.gameType==='neon_blitz') room.inputs[socket.id]=inp;
+    if(!room||room.gameType!=='neon_blitz') return;
+    const pid=socket.data.playerId;
+    const seq=inp.seq;
+    if(typeof seq==='number'){
+      if(seq<=(room.lastProcessedSeq[pid]||-1)) return; // stale/duplicate, ignore
+      room.lastProcessedSeq[pid]=seq;
+    }
+    room.inputs[pid]=inp;
   });
 
   // ── Pictionary events ────────────────────────────────────────
@@ -1944,7 +2093,27 @@ io.on('connection',socket=>{
     const room=rooms.get(code);
     if(!room) return;
     const gs=room.gameState;
-    const leftId=socket.id;
+
+    if(room.gameType==='neon_blitz'&&(gs.status==='playing'||gs.status==='round_end')){
+      // Grace period: freeze the player in place instead of removing them,
+      // so a reconnect within the window resumes their lives/kills/position
+      // instead of appearing as a new player. Deferred cleanup happens in
+      // removeNeonPlayer() when the timer fires (or is cancelled early by a
+      // reconnect in join_room above). Everything below this block is the
+      // generic multi-game disconnect path, shared by the other 7 games —
+      // this early return keeps neon_blitz's grace period fully isolated
+      // from it.
+      const pid=socket.data.playerId;
+      const player=gs.players[pid];
+      if(player) room.inputs[pid]={dx:0,dy:0,angle:player.angle,firing:false,seq:room.lastProcessedSeq[pid]||0};
+      room.pendingRemovals[pid]=setTimeout(()=>{
+        delete room.pendingRemovals[pid];
+        removeNeonPlayer(room,code,pid);
+      },NB_RECONNECT_GRACE_MS);
+      return;
+    }
+
+    const leftId=room.gameType==='neon_blitz'?(socket.data.playerId||socket.id):socket.id;
     const leftNick=gs.players[leftId]?.nickname||'A player';
     const wasDrawer=gs.currentDrawerId===leftId;
     room.readyPlayers.delete(leftId);

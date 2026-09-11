@@ -1726,12 +1726,29 @@ function setHostMode(val) {
 function showLoading() { document.getElementById('loadingOverlay').classList.add('active'); }
 function hideLoading() { document.getElementById('loadingOverlay').classList.remove('active'); }
 
+// Persistent per-device id, separate from the ephemeral socket.id, so a
+// dropped Neon Blitz player reconnecting mid-match resumes their
+// lives/kills/position instead of appearing as a brand-new player.
+function getOrCreatePlayerId() {
+  let pid = localStorage.getItem('arcade101_player_id');
+  if (!pid) {
+    pid = 'p_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    localStorage.setItem('arcade101_player_id', pid);
+  }
+  return pid;
+}
+const myPlayerId = getOrCreatePlayerId();
+// Remembered so the 'connect' handler can auto-rejoin after socket.io's own
+// reconnection following a transient network drop.
+let lastJoinPayload = null;
+
 function hostGame(gameType) {
   currentGameType = gameType;
   setHostMode(true);
   showLoading();
   connectToServer(() => {
-    socket.emit('create_room', { gameType, nickname: myNickname, color: myColor });
+    lastJoinPayload = null; // a fresh room can't be rejoined until it exists
+    socket.emit('create_room', { gameType, nickname: myNickname, color: myColor, playerId: myPlayerId });
   });
 }
 
@@ -1739,7 +1756,8 @@ function joinGame(code) {
   setHostMode(false);
   showLoading();
   connectToServer(() => {
-    socket.emit('join_room', { code, nickname: myNickname, color: myColor });
+    lastJoinPayload = { code, nickname: myNickname, color: myColor, playerId: myPlayerId };
+    socket.emit('join_room', lastJoinPayload);
   });
 }
 
@@ -1751,9 +1769,18 @@ function connectToServer(onConnect) {
 
   socket = io(url, { transports: ['polling', 'websocket'], timeout: 10000, reconnectionAttempts: 5 });
 
+  let firstConnect = true;
   socket.on('connect', () => {
     myId = socket.id;
-    onConnect();
+    if (firstConnect) {
+      firstConnect = false;
+      onConnect();
+    } else if (lastJoinPayload) {
+      // Auto-rejoin after socket.io's own reconnection, so a transient
+      // network drop resumes the match instead of leaving the player
+      // connected but absent from the room.
+      socket.emit('join_room', lastJoinPayload);
+    }
   });
 
   socket.on('connect_error', () => {
@@ -1769,6 +1796,9 @@ function connectToServer(onConnect) {
     currentGameType = gameType;
     myRoomHostId = hostId;
     gameState = gs;
+    // Now that the room exists, the host can rejoin it too if they drop —
+    // the server restores their host status via the persistent player id.
+    lastJoinPayload = { code, nickname: myNickname, color: myColor, playerId: myPlayerId };
     setHostMode(true);
     hideLoading();
     showLobby(gs, hostId, code, gameType);
