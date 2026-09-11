@@ -41,6 +41,9 @@ export function connectToServer(
     socket.on('round_end', onRoundEnd);
     socket.on('game_started', onStarted);
     socket.on('player_died', onPlayerDied);
+    socket.on('join_rejected', (data: { reason: string }) => {
+      console.warn('Join rejected:', data.reason);
+    });
   });
 }
 
