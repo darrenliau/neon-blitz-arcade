@@ -654,7 +654,7 @@ function getPackScatter(packId, lang) {
 // ── Express + Socket.IO ─────────────────────────────────────────
 const app=express();
 const httpServer=http.createServer(app);
-const io=new Server(httpServer,{cors:{origin:'*'},allowEIO3:true,transports:['polling','websocket']});
+const io=new Server(httpServer,{cors:{origin:'*'},allowEIO3:true,transports:['websocket','polling']});
 
 app.use((req,res,next)=>{res.header('Access-Control-Allow-Origin','*');next();});
 app.get('/info',(req,res)=>{
